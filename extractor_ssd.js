@@ -171,9 +171,9 @@
 
         const texto = limpiar(doc.body.textContent);
 
-        const paginasMatch = texto.match(
-            /P[aá]gina\s+(\d+)\s+de\s+(\d+)/i
-        );
+       const paginasMatch = texto.match(
+    /P.gina\s+(\d+)\s+de\s+(\d+)/i
+);
 
         const totalMatch = texto.match(
             /Total\s+Registros\s*:\s*(\d+)/i
