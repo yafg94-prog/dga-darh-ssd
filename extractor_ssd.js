@@ -15,7 +15,9 @@
         esperaMs: 2000,
         timeoutMs: 30000,
         maxPaginas: 150,
-        nombreArchivo: "SSD_DARH_CENTRAL_2026_COMPLETO.csv"
+
+        archivoPrincipal: "SSD_DARH_CENTRAL_2026.csv",
+        archivoExcluidos: "SSD_DARH_CENTRAL_EXCLUIDOS.csv"
     };
 
     const encabezados = [
@@ -105,6 +107,13 @@
         return new Promise(resolve => setTimeout(resolve, ms));
     }
 
+    function normalizar(texto) {
+        return limpiar(texto)
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toUpperCase();
+    }
+
     function fechaValida2026(fecha) {
         const partes = String(fecha).match(
             /^(\d{2})\/(\d{2})\/(\d{4})$/
@@ -128,13 +137,6 @@
         );
     }
 
-    function normalizar(texto) {
-        return limpiar(texto)
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .toUpperCase();
-    }
-
     function esDarhCentral(origen) {
         const texto = normalizar(origen);
 
@@ -149,7 +151,7 @@
     function prepararCelda(valor) {
         let texto = String(valor ?? "");
 
-        // Evita interpretar contenido como formula en Excel.
+        // Evita interpretacion como formula en Excel.
         if (/^[=+\-@\t\r]/.test(texto)) {
             texto = "'" + texto;
         }
@@ -171,9 +173,10 @@
 
         const texto = limpiar(doc.body.textContent);
 
-       const paginasMatch = texto.match(
-    /P.gina\s+(\d+)\s+de\s+(\d+)/i
-);
+        // El SSD puede devolver "P�gina" por codificacion.
+        const paginasMatch = texto.match(
+            /P.gina\s+(\d+)\s+de\s+(\d+)/i
+        );
 
         const totalMatch = texto.match(
             /Total\s+Registros\s*:\s*(\d+)/i
@@ -283,7 +286,7 @@
     // 7. GENERAR CSV
     // ==================================================
 
-    function descargarCSV(registros) {
+    function descargarCSV(registros, nombreArchivo) {
         const contenido = [
             encabezados,
             ...registros
@@ -308,7 +311,7 @@
         const enlace = document.createElement("a");
 
         enlace.href = direccionArchivo;
-        enlace.download = CONFIG.nombreArchivo;
+        enlace.download = nombreArchivo;
 
         document.body.appendChild(enlace);
         enlace.click();
@@ -317,6 +320,13 @@
         setTimeout(() => {
             URL.revokeObjectURL(direccionArchivo);
         }, 60000);
+
+        console.log(
+            "Archivo generado:",
+            nombreArchivo,
+            "| Registros:",
+            registros.length
+        );
     }
 
     // ==================================================
@@ -442,7 +452,7 @@
         }
 
         // ==============================================
-        // VALIDACIONES FINALES
+        // 9. VALIDACIONES FINALES
         // ==============================================
 
         if (resultados.length !== totalRegistros) {
@@ -450,10 +460,6 @@
                 "Total descargado diferente del SSD."
             );
         }
-
-        const fuera2026 = resultados.filter(
-            fila => !fechaValida2026(fila[8])
-        );
 
         const procesos = resultados.map(
             fila => fila[2]
@@ -465,11 +471,6 @@
             resultados.length - procesosUnicos.size;
 
         console.log(
-            "Registros con F.Doc fuera de 2026:",
-            fuera2026.length
-        );
-
-        console.log(
             "Numeros de proceso distintos:",
             procesosUnicos.size
         );
@@ -479,12 +480,6 @@
             repetidos
         );
 
-        if (fuera2026.length > 0) {
-            throw new Error(
-                "Se encontraron documentos fuera de 2026."
-            );
-        }
-
         if (repetidos > 0) {
             throw new Error(
                 "Se detectaron procesos repetidos. " +
@@ -493,10 +488,45 @@
         }
 
         // ==============================================
-        // DESCARGA
+        // 10. CLASIFICAR POR FECHA DEL DOCUMENTO
         // ==============================================
 
-        descargarCSV(resultados);
+        const validos2026 = resultados.filter(
+            fila => fechaValida2026(fila[8])
+        );
+
+        const excluidos = resultados.filter(
+            fila => !fechaValida2026(fila[8])
+        );
+
+        console.log(
+            "Informes con F.Doc durante 2026:",
+            validos2026.length
+        );
+
+        console.log(
+            "Registros excluidos por F.Doc:",
+            excluidos.length
+        );
+
+        // ==============================================
+        // 11. DESCARGAR ARCHIVOS
+        // ==============================================
+
+        descargarCSV(
+            validos2026,
+            CONFIG.archivoPrincipal
+        );
+
+        // Descargar excluidos solo si existen.
+        if (excluidos.length > 0) {
+            await esperar(1000);
+
+            descargarCSV(
+                excluidos,
+                CONFIG.archivoExcluidos
+            );
+        }
 
         console.log(
             "===================================="
@@ -507,13 +537,18 @@
         );
 
         console.log(
-            "TOTAL REGISTROS:",
-            resultados.length
+            "TOTAL SSD:",
+            totalRegistros
         );
 
         console.log(
-            "ARCHIVO:",
-            CONFIG.nombreArchivo
+            "INFORMES 2026:",
+            validos2026.length
+        );
+
+        console.log(
+            "EXCLUIDOS:",
+            excluidos.length
         );
 
         console.log(
