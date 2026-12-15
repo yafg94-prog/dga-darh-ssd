@@ -1,43 +1,22 @@
 (async function () {
     "use strict";
 
-    // ==========================================
-    // CONFIGURACION
-    // ==========================================
+    // ==================================================
+    // 1. CONFIGURACION
+    // ==================================================
 
-    const ANO = 2026;
-    const ESPERA_MS = 2000;
-    const TAMANO_PAGINA = 25;
-
-    const formulario = document.forms[0];
-
-    if (!formulario || formulario.name !== "Frmingreso") {
-        console.error("No se encontro el formulario SSD.");
-        return;
-    }
-
-    const url = new URL(
-        "formulario_consultapartes.asp",
-        window.location.href
-    );
-
-    const datosBase = new FormData(formulario);
-
-    // Validar filtros antes de consultar
-    if (
-        datosBase.get("cboano") !== String(ANO) ||
-        datosBase.get("CboTipo_Dcto") !== "69" ||
-        datosBase.get("CboRegion") !== "13" ||
-        datosBase.get("HTxtOrigen_Cod") !== "5720" ||
-        datosBase.get("RdbTipoOrigen") !==
-            "documentos_op.dop_tipo_origen%3D%27D%27"
-    ) {
-        console.error(
-            "Los filtros no corresponden a la consulta " +
-            "DARH central, Informe Tecnico, 2026."
-        );
-        return;
-    }
+    const CONFIG = {
+        anio: 2026,
+        tipoDocumento: "69",
+        region: "13",
+        origen: "5720",
+        tipoOrigen: "documentos_op.dop_tipo_origen='D'",
+        filasPorPagina: 25,
+        esperaMs: 2000,
+        timeoutMs: 30000,
+        maxPaginas: 150,
+        nombreArchivo: "SSD_DARH_CENTRAL_2026_COMPLETO.csv"
+    };
 
     const encabezados = [
         "N°",
@@ -60,22 +39,74 @@
         "Pagina SSD"
     ];
 
-    const resultados = [];
+    // ==================================================
+    // 2. IDENTIFICAR FORMULARIO
+    // ==================================================
+
+    const formulario = Array.from(document.forms).find(
+        f => f.name === "Frmingreso"
+    );
+
+    if (!formulario) {
+        console.error(
+            "ERROR: No se encontro el formulario Frmingreso. " +
+            "Selecciona frmMain en Console."
+        );
+        return;
+    }
+
+    const datosBase = new FormData(formulario);
+
+    const url = new URL(
+        "formulario_consultapartes.asp",
+        window.location.href
+    );
+
+    // ==================================================
+    // 3. VALIDAR FILTROS
+    // ==================================================
+
+    const filtros = {
+        anio: datosBase.get("cboano"),
+        tipoDocumento: datosBase.get("CboTipo_Dcto"),
+        region: datosBase.get("CboRegion"),
+        origen: datosBase.get("HTxtOrigen_Cod"),
+        tipoOrigen: datosBase.get("RdbTipoOrigen")
+    };
+
+    console.log("Filtros detectados:", filtros);
+
+    const filtrosValidos =
+        filtros.anio === String(CONFIG.anio) &&
+        filtros.tipoDocumento === CONFIG.tipoDocumento &&
+        filtros.region === CONFIG.region &&
+        filtros.origen === CONFIG.origen &&
+        filtros.tipoOrigen === CONFIG.tipoOrigen;
+
+    if (!filtrosValidos) {
+        console.error(
+            "ERROR: Los filtros actuales no corresponden " +
+            "a DARH central, Informe Tecnico, 2026."
+        );
+        return;
+    }
+
+    // ==================================================
+    // 4. FUNCIONES AUXILIARES
+    // ==================================================
 
     function limpiar(texto) {
-        return String(texto || "")
+        return String(texto ?? "")
             .replace(/\s+/g, " ")
             .trim();
     }
 
     function esperar(ms) {
-        return new Promise(resolve =>
-            setTimeout(resolve, ms)
-        );
+        return new Promise(resolve => setTimeout(resolve, ms));
     }
 
     function fechaValida2026(fecha) {
-        const partes = fecha.match(
+        const partes = String(fecha).match(
             /^(\d{2})\/(\d{2})\/(\d{4})$/
         );
 
@@ -83,19 +114,54 @@
 
         const dia = Number(partes[1]);
         const mes = Number(partes[2]);
-        const ano = Number(partes[3]);
+        const anio = Number(partes[3]);
 
         const fechaReal = new Date(
-            Date.UTC(ano, mes - 1, dia)
+            Date.UTC(anio, mes - 1, dia)
         );
 
         return (
-            ano === ANO &&
-            fechaReal.getUTCFullYear() === ano &&
+            anio === CONFIG.anio &&
+            fechaReal.getUTCFullYear() === anio &&
             fechaReal.getUTCMonth() === mes - 1 &&
             fechaReal.getUTCDate() === dia
         );
     }
+
+    function normalizar(texto) {
+        return limpiar(texto)
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toUpperCase();
+    }
+
+    function esDarhCentral(origen) {
+        const texto = normalizar(origen);
+
+        return (
+            texto.includes(
+                "DEPARTAMENTO ADMINISTRACION DE RECURSOS HIDRICOS"
+            ) &&
+            texto.includes("DARH")
+        );
+    }
+
+    function prepararCelda(valor) {
+        let texto = String(valor ?? "");
+
+        // Evita interpretar contenido como formula en Excel.
+        if (/^[=+\-@\t\r]/.test(texto)) {
+            texto = "'" + texto;
+        }
+
+        return '"' +
+            texto.replace(/"/g, '""') +
+            '"';
+    }
+
+    // ==================================================
+    // 5. ANALIZAR RESPUESTA HTML
+    // ==================================================
 
     function analizarRespuesta(html) {
         const doc = new DOMParser().parseFromString(
@@ -105,28 +171,24 @@
 
         const texto = limpiar(doc.body.textContent);
 
-        const coincidenciaPaginas = texto.match(
-            /P[aá]gina\s+\d+\s+de\s+(\d+)/i
+        const paginasMatch = texto.match(
+            /P[aá]gina\s+(\d+)\s+de\s+(\d+)/i
         );
 
-        const coincidenciaTotal = texto.match(
+        const totalMatch = texto.match(
             /Total\s+Registros\s*:\s*(\d+)/i
         );
 
-        if (!coincidenciaPaginas ||
-            !coincidenciaTotal) {
+        if (!paginasMatch || !totalMatch) {
             throw new Error(
-                "No se pudieron identificar los totales SSD."
+                "No se encontraron los indicadores " +
+                "de paginacion del SSD."
             );
         }
 
-        const totalPaginas = Number(
-            coincidenciaPaginas[1]
-        );
-
-        const totalRegistros = Number(
-            coincidenciaTotal[1]
-        );
+        const paginaActual = Number(paginasMatch[1]);
+        const totalPaginas = Number(paginasMatch[2]);
+        const totalRegistros = Number(totalMatch[1]);
 
         const tablas = [
             ...doc.querySelectorAll("table")
@@ -161,223 +223,70 @@
         );
 
         return {
+            paginaActual,
             totalPaginas,
             totalRegistros,
             filas
         };
     }
 
-    async function consultarPagina(pagina) {
+    // ==================================================
+    // 6. CONSULTAR UNA PAGINA
+    // ==================================================
+
+    async function consultarPagina(numeroPagina) {
         const datos = new URLSearchParams();
 
         for (const [clave, valor] of datosBase.entries()) {
             datos.append(clave, valor);
         }
 
-        datos.set("whichpage", String(pagina));
+        datos.set("whichpage", String(numeroPagina));
         datos.set("sqlQuery", "");
         datos.set("HTxtSeguro", "1");
 
-        const respuesta = await fetch(url, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-                "Content-Type":
-                    "application/x-www-form-urlencoded"
-            },
-            body: datos.toString(),
-            signal: AbortSignal.timeout(30000)
-        });
+        const controlador = new AbortController();
 
-        if (!respuesta.ok) {
-            throw new Error(
-                "HTTP " + respuesta.status +
-                " en pagina " + pagina
-            );
-        }
+        const temporizador = setTimeout(() => {
+            controlador.abort();
+        }, CONFIG.timeoutMs);
 
-        const html = await respuesta.text();
+        try {
+            const respuesta = await fetch(url, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type":
+                        "application/x-www-form-urlencoded"
+                },
+                body: datos.toString(),
+                signal: controlador.signal
+            });
 
-        return analizarRespuesta(html);
-    }
-
-    function prepararCelda(valor) {
-        let texto = String(valor ?? "");
-
-        // Evitar interpretacion como formula en Excel
-        if (/^[=+\-@\t\r]/.test(texto)) {
-            texto = "'" + texto;
-        }
-
-        return '"' +
-            texto.replace(/"/g, '""') +
-            '"';
-    }
-
-    try {
-        console.log(
-            "INICIANDO EXTRACCION SSD DARH CENTRAL"
-        );
-
-        // ======================================
-        // PRIMERA PAGINA
-        // ======================================
-
-        const primera = await consultarPagina(1);
-
-        const totalPaginas = primera.totalPaginas;
-        const totalRegistros = primera.totalRegistros;
-
-        if (
-            !Number.isInteger(totalPaginas) ||
-            !Number.isInteger(totalRegistros) ||
-            totalPaginas < 1 ||
-            totalRegistros < 1 ||
-            totalPaginas !==
-                Math.ceil(totalRegistros / TAMANO_PAGINA)
-        ) {
-            throw new Error(
-                "Totales de paginacion inconsistentes."
-            );
-        }
-
-        console.log(
-            "Total registros SSD:",
-            totalRegistros
-        );
-
-        console.log(
-            "Total paginas:",
-            totalPaginas
-        );
-
-        // ======================================
-        // RECORRER PAGINAS
-        // ======================================
-
-        for (
-            let pagina = 1;
-            pagina <= totalPaginas;
-            pagina++
-        ) {
-            const datosPagina = pagina === 1
-                ? primera
-                : await consultarPagina(pagina);
-
-            if (
-                datosPagina.totalPaginas !== totalPaginas ||
-                datosPagina.totalRegistros !== totalRegistros
-            ) {
+            if (!respuesta.ok) {
                 throw new Error(
-                    "El total del SSD cambio durante " +
-                    "la extraccion. Pagina " + pagina
+                    "HTTP " + respuesta.status +
+                    " en pagina " + numeroPagina
                 );
             }
 
-            const esperadas = Math.min(
-                TAMANO_PAGINA,
-                totalRegistros -
-                    (pagina - 1) * TAMANO_PAGINA
-            );
+            const html = await respuesta.text();
 
-            if (datosPagina.filas.length !== esperadas) {
-                throw new Error(
-                    "Pagina " + pagina +
-                    ": se esperaban " + esperadas +
-                    " filas y llegaron " +
-                    datosPagina.filas.length
-                );
-            }
+            return analizarRespuesta(html);
 
-            for (const fila of datosPagina.filas) {
-                if (
-                    fila[5] !== "INFORME TECNICO" ||
-                    !fila[10].includes(
-                        "DEPARTAMENTO ADMINISTRACION " +
-                        "DE RECURSOS HIDRICOS"
-                    )
-                ) {
-                    throw new Error(
-                        "Documento inesperado en pagina " +
-                        pagina
-                    );
-                }
-
-                resultados.push([
-                    ...fila,
-                    pagina
-                ]);
-            }
-
-            console.log(
-                "Pagina " + pagina +
-                "/" + totalPaginas +
-                " | Filas: " +
-                datosPagina.filas.length +
-                " | Acumulado: " +
-                resultados.length
-            );
-
-            if (pagina < totalPaginas) {
-                await esperar(ESPERA_MS);
-            }
+        } finally {
+            clearTimeout(temporizador);
         }
+    }
 
-        // ======================================
-        // VALIDACION FINAL
-        // ======================================
+    // ==================================================
+    // 7. GENERAR CSV
+    // ==================================================
 
-        if (resultados.length !== totalRegistros) {
-            throw new Error(
-                "Total descargado distinto del SSD."
-            );
-        }
-
-        const fuera2026 = resultados.filter(
-            fila => !fechaValida2026(fila[8])
-        );
-
-        console.log(
-            "Registros fuera de F.Doc 2026:",
-            fuera2026.length
-        );
-
-        const procesos = resultados.map(
-            fila => fila[2]
-        );
-
-        const procesosUnicos = new Set(procesos);
-
-        console.log(
-            "Numeros de proceso distintos:",
-            procesosUnicos.size
-        );
-
-        console.log(
-            "Procesos repetidos:",
-            resultados.length - procesosUnicos.size
-        );
-
-        if (fuera2026.length > 0) {
-            throw new Error(
-                "Existen documentos con F.Doc fuera de 2026."
-            );
-        }
-
-        if (procesosUnicos.size !== resultados.length) {
-            throw new Error(
-                "Se detectaron numeros de proceso repetidos. " +
-                "Revisar antes de generar el archivo."
-            );
-        }
-
-        // ======================================
-        // GENERAR CSV
-        // ======================================
-
+    function descargarCSV(registros) {
         const contenido = [
             encabezados,
-            ...resultados
+            ...registros
         ];
 
         const csv = contenido
@@ -393,24 +302,205 @@
             }
         );
 
-        const enlace = document.createElement("a");
-
         const direccionArchivo =
             URL.createObjectURL(archivo);
 
-        enlace.href = direccionArchivo;
+        const enlace = document.createElement("a");
 
-        enlace.download =
-            "SSD_DARH_CENTRAL_2026_COMPLETO.csv";
+        enlace.href = direccionArchivo;
+        enlace.download = CONFIG.nombreArchivo;
 
         document.body.appendChild(enlace);
-
         enlace.click();
         enlace.remove();
 
         setTimeout(() => {
             URL.revokeObjectURL(direccionArchivo);
         }, 60000);
+    }
+
+    // ==================================================
+    // 8. EJECUCION PRINCIPAL
+    // ==================================================
+
+    try {
+        console.log(
+            "===================================="
+        );
+
+        console.log(
+            "INICIANDO EXTRACCION SSD DARH CENTRAL"
+        );
+
+        console.log(
+            "===================================="
+        );
+
+        const primera = await consultarPagina(1);
+
+        const totalPaginas = primera.totalPaginas;
+        const totalRegistros = primera.totalRegistros;
+
+        if (
+            primera.paginaActual !== 1 ||
+            !Number.isInteger(totalPaginas) ||
+            !Number.isInteger(totalRegistros) ||
+            totalPaginas < 1 ||
+            totalPaginas > CONFIG.maxPaginas ||
+            totalRegistros < 1 ||
+            totalPaginas !== Math.ceil(
+                totalRegistros / CONFIG.filasPorPagina
+            )
+        ) {
+            throw new Error(
+                "Paginacion inicial inconsistente."
+            );
+        }
+
+        console.log(
+            "Total registros SSD:",
+            totalRegistros
+        );
+
+        console.log(
+            "Total paginas:",
+            totalPaginas
+        );
+
+        const resultados = [];
+
+        // ==============================================
+        // RECORRER TODAS LAS PAGINAS
+        // ==============================================
+
+        for (
+            let pagina = 1;
+            pagina <= totalPaginas;
+            pagina++
+        ) {
+            const datosPagina = pagina === 1
+                ? primera
+                : await consultarPagina(pagina);
+
+            if (
+                datosPagina.paginaActual !== pagina ||
+                datosPagina.totalPaginas !== totalPaginas ||
+                datosPagina.totalRegistros !== totalRegistros
+            ) {
+                throw new Error(
+                    "Cambio o inconsistencia de paginacion " +
+                    "en pagina " + pagina
+                );
+            }
+
+            const esperadas = Math.min(
+                CONFIG.filasPorPagina,
+                totalRegistros -
+                (pagina - 1) * CONFIG.filasPorPagina
+            );
+
+            if (datosPagina.filas.length !== esperadas) {
+                throw new Error(
+                    "Pagina " + pagina +
+                    ": se esperaban " + esperadas +
+                    " filas, pero llegaron " +
+                    datosPagina.filas.length
+                );
+            }
+
+            for (const fila of datosPagina.filas) {
+                if (
+                    normalizar(fila[5]) !==
+                        "INFORME TECNICO" ||
+                    !esDarhCentral(fila[10])
+                ) {
+                    throw new Error(
+                        "Documento no correspondiente " +
+                        "a DARH central en pagina " +
+                        pagina
+                    );
+                }
+
+                resultados.push([
+                    ...fila,
+                    pagina
+                ]);
+            }
+
+            console.log(
+                "Pagina " + pagina +
+                "/" + totalPaginas +
+                " | Recuperadas: " +
+                datosPagina.filas.length +
+                " | Acumulado: " +
+                resultados.length
+            );
+
+            if (pagina < totalPaginas) {
+                await esperar(CONFIG.esperaMs);
+            }
+        }
+
+        // ==============================================
+        // VALIDACIONES FINALES
+        // ==============================================
+
+        if (resultados.length !== totalRegistros) {
+            throw new Error(
+                "Total descargado diferente del SSD."
+            );
+        }
+
+        const fuera2026 = resultados.filter(
+            fila => !fechaValida2026(fila[8])
+        );
+
+        const procesos = resultados.map(
+            fila => fila[2]
+        );
+
+        const procesosUnicos = new Set(procesos);
+
+        const repetidos =
+            resultados.length - procesosUnicos.size;
+
+        console.log(
+            "Registros con F.Doc fuera de 2026:",
+            fuera2026.length
+        );
+
+        console.log(
+            "Numeros de proceso distintos:",
+            procesosUnicos.size
+        );
+
+        console.log(
+            "Procesos repetidos:",
+            repetidos
+        );
+
+        if (fuera2026.length > 0) {
+            throw new Error(
+                "Se encontraron documentos fuera de 2026."
+            );
+        }
+
+        if (repetidos > 0) {
+            throw new Error(
+                "Se detectaron procesos repetidos. " +
+                "Revisar antes de exportar."
+            );
+        }
+
+        // ==============================================
+        // DESCARGA
+        // ==============================================
+
+        descargarCSV(resultados);
+
+        console.log(
+            "===================================="
+        );
 
         console.log(
             "EXTRACCION COMPLETADA CORRECTAMENTE"
@@ -419,6 +509,15 @@
         console.log(
             "TOTAL REGISTROS:",
             resultados.length
+        );
+
+        console.log(
+            "ARCHIVO:",
+            CONFIG.nombreArchivo
+        );
+
+        console.log(
+            "===================================="
         );
 
     } catch (error) {
