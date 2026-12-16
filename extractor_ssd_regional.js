@@ -84,7 +84,7 @@
 
     console.log("Filtros detectados:", filtros);
 
-    const region = REGIONES[filtros.region];
+    const region = REGIONES[String(filtros.region).trim()];
 
     if (!region) {
         console.error(
