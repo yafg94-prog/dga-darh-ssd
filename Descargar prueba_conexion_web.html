@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnostico de acceso SSD</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;max-width:720px;margin:35px auto;padding:0 18px;color:#17233c;line-height:1.5}button{background:#0756ad;color:white;border:0;border-radius:8px;padding:13px 20px;font-size:1rem;cursor:pointer}button:disabled{opacity:.6}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef3fa;border-radius:8px;padding:18px;min-height:120px}small{color:#475569}
+</style>
+</head>
+<body>
+<h1>Prueba de acceso al SSD desde GitHub Pages</h1>
+<p>Conecta el computador a la red MOP o VPN y presiona el boton. No requiere instalar nada.</p>
+<button id="test" type="button">Probar conexion</button>
+<pre id="out" role="status" aria-live="polite">Sin ejecutar.</pre>
+<small>Esta prueba solo intenta leer la pagina inicial del SSD. No consulta expedientes ni envia datos personales.</small>
+<script>
+(() => {
+'use strict';
+const button=document.getElementById('test'),out=document.getElementById('out');
+const targets=['https://ssdsec.mop.gov.cl/','http://ssdsec.mop.gov.cl/'];
+button.addEventListener('click',async()=>{
+button.disabled=true;out.textContent='Iniciando pruebas...\n';
+for(const target of targets){
+ out.textContent+='\nDestino: '+target+'\n';
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),12000);
+ try{
+  const response=await fetch(target,{method:'GET',credentials:'include',mode:'cors',cache:'no-store',signal:controller.signal});
+  out.textContent+='Respuesta visible para JavaScript: HTTP '+response.status+'\n';
+  out.textContent+=response.ok?'Acceso web permitido para esta solicitud. Falta probar la consulta real.\n':'El servidor respondio, pero no con exito.\n';
+ }catch(err){
+  out.textContent+='No se pudo leer la respuesta desde GitHub Pages ('+err.name+').\n';
+  if(target.startsWith('http:'))out.textContent+='Posible bloqueo de contenido mixto (GitHub Pages usa HTTPS).\n';
+  out.textContent+='Tambien puede deberse a CORS, red, certificado o autenticacion.\n';
+ }finally{clearTimeout(timer);}
+}
+out.textContent+='\nSi falla, envia una captura de este resultado. El motivo exacto puede requerir revisar el bloqueo del navegador o la configuracion del servidor.';
+button.disabled=false;
+});
+})();
+</script>
+</body>
+</html>
